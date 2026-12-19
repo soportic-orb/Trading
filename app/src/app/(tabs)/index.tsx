@@ -54,6 +54,7 @@ export default function HomeScreen() {
             <Badge text={s.mode === 'paper' ? 'PAPER' : 'LIVE'} color={s.mode === 'paper' ? t.accent : t.negative} />
           </View>
           {s.reason ? <Muted>{s.reason}</Muted> : null}
+          {s.mode === 'live' ? <Muted style={{ color: t.negative }}>Diners reals: les ordres van als teus comptes d&apos;IBKR i Kraken.</Muted> : null}
           <Muted style={{ marginTop: 8 }}>Patrimoni</Muted>
           <Text style={{ color: t.text, fontSize: 36, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{eur(s.equity_eur)}</Text>
           <View style={{ flexDirection: 'row', gap: 12, marginTop: 4 }}>
@@ -85,6 +86,20 @@ export default function HomeScreen() {
         <LineChart series={[{ name: 'Patrimoni (€)', color: t.accent, values: (equity.data ?? []).map((p) => Number(p.equity_eur)) }]} />
       </Card>
 
+      {s && s.pending_proposals > 0 ? (
+        <Link href="/reviews" asChild>
+          <Pressable>
+            <Card style={{ borderColor: t.warning }}>
+              <H2>Propostes per revisar</H2>
+              <Muted>
+                L&apos;autoavaluació setmanal té {s.pending_proposals} {s.pending_proposals === 1 ? 'proposta' : 'propostes'} de canvi
+                pendents de la teva aprovació.
+              </Muted>
+            </Card>
+          </Pressable>
+        </Link>
+      ) : null}
+
       {s ? (
         <Card>
           <H2>Composició</H2>
@@ -110,6 +125,9 @@ export default function HomeScreen() {
         ))}
       </Card>
 
+      <Link href="/reviews" asChild>
+        <Button title="Autoavaluació setmanal" kind="secondary" onPress={() => {}} />
+      </Link>
       <Link href="/backtests" asChild>
         <Button title="Backtesting" kind="secondary" onPress={() => {}} />
       </Link>

@@ -6,22 +6,11 @@ import { Badge, Body, Button, Card, ErrorBox, H2, Muted, NotConfigured, Screen }
 import { useTheme } from '@/hooks/use-theme';
 import { ApiError } from '@/lib/api';
 import { authenticate } from '@/lib/auth';
-import { STATUS_LABEL } from '@/lib/format';
+import { RECONCILIATION_LABEL, STATUS_LABEL, dateTime } from '@/lib/format';
 import { useSettings } from '@/lib/settings';
-import type { AssetClass, RiskLimits, UniverseAsset } from '@/lib/types';
+import type { AssetClass, Reconciliation, RiskLimits, UniverseAsset } from '@/lib/types';
+import { LIMIT_FIELDS, confirmAsync, limitLabel } from '@/lib/limits';
 import { useApi } from '@/lib/use-api';
-
-const LIMIT_FIELDS: { key: Exclude<keyof RiskLimits, 'avoid_wash_sale'>; label: string; unit: string }[] = [
-  { key: 'max_position_pct', label: 'Màx. per actiu', unit: '%' },
-  { key: 'max_crypto_pct', label: 'Màx. en cripto', unit: '%' },
-  { key: 'default_stop_loss_pct', label: 'Stop-loss per defecte', unit: '%' },
-  { key: 'max_stop_loss_pct', label: 'Stop-loss màxim', unit: '%' },
-  { key: 'max_daily_loss_pct', label: 'Pèrdua diària màx.', unit: '%' },
-  { key: 'max_drawdown_pct', label: 'Drawdown màx.', unit: '%' },
-  { key: 'max_trades_per_day', label: 'Operacions per dia', unit: '' },
-  { key: 'min_confidence', label: 'Confiança mínima', unit: '0–1' },
-  { key: 'min_order_eur', label: 'Import mínim', unit: '€' },
-];
 
 const CLASSES: { value: AssetClass; label: string }[] = [
   { value: 'stock', label: 'Acció' },
@@ -29,21 +18,13 @@ const CLASSES: { value: AssetClass; label: string }[] = [
   { value: 'crypto', label: 'Cripto' },
 ];
 
-function confirmAsync(title: string, message: string, ok: string, destructive = false): Promise<boolean> {
-  return new Promise((resolve) =>
-    Alert.alert(title, message, [
-      { text: 'Cancel·la', style: 'cancel', onPress: () => resolve(false) },
-      { text: ok, style: destructive ? 'destructive' : 'default', onPress: () => resolve(true) },
-    ]),
-  );
-}
-
 export default function ControlScreen() {
   const t = useTheme();
   const { client, loaded } = useSettings();
   const status = useApi((c) => c.status());
   const limitsQ = useApi((c) => c.riskLimits());
   const universeQ = useApi((c) => c.universe());
+  const recsQ = useApi((c) => c.reconciliations(10));
   const [busy, setBusy] = useState<string | null>(null);
   const [limits, setLimits] = useState<Record<string, string>>({});
   const [washSale, setWashSale] = useState(true);
@@ -115,7 +96,7 @@ export default function ControlScreen() {
       } catch (e) {
         if (!(e instanceof ApiError) || e.status !== 409) throw e;
         const loosened = (e.detail as { loosened?: string[] } | null)?.loosened ?? [];
-        const names = loosened.map((k) => LIMIT_FIELDS.find((f) => f.key === k)?.label ?? 'Evitar recompres amb pèrdues').join(', ');
+        const names = loosened.map(limitLabel).join(', ');
         if (!(await confirmAsync('Afluixar límits', `Estàs fent més permissius: ${names}. Cal confirmar-ho amb Face ID.`, 'Confirma'))) return;
         if (!(await authenticate('Confirma que afluixes els límits de risc'))) return;
         await client.putRiskLimits(body, true);
@@ -141,11 +122,35 @@ export default function ControlScreen() {
     setNewSymbol('');
   };
 
+  const reconcileNow = async () => {
+    setBusy('reconcile');
+    try {
+      const res = await client.reconcile();
+      const msg = res.length
+        ? res.map((r) => `${r.broker}: ${RECONCILIATION_LABEL[r.status]}`).join('\n')
+        : 'No hi ha brokers reals per conciliar (mode paper amb broker simulat).';
+      Alert.alert('Conciliació', msg);
+      recsQ.reload();
+      status.reload();
+    } catch (e) {
+      Alert.alert('Error', e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  // Última conciliació de cada broker.
+  const latestRecs: Reconciliation[] = [];
+  for (const r of recsQ.data ?? []) {
+    if (!latestRecs.some((x) => x.broker === r.broker)) latestRecs.push(r);
+  }
+  const recColor = (st: string) => (st === 'ok' ? t.positive : st === 'warning' ? t.warning : t.negative);
+
   const s = status.data;
   const input = { backgroundColor: t.background, color: t.text, borderRadius: 8, padding: 8, minWidth: 80, textAlign: 'right' as const, fontSize: 15 };
 
   return (
-    <Screen title="Control" refreshing={status.loading} onRefresh={() => (status.reload(), limitsQ.reload(), universeQ.reload())}>
+    <Screen title="Control" refreshing={status.loading} onRefresh={() => (status.reload(), limitsQ.reload(), universeQ.reload(), recsQ.reload())}>
       {status.error ? <ErrorBox message={status.error} onRetry={status.reload} /> : null}
 
       <Card>
@@ -171,6 +176,31 @@ export default function ControlScreen() {
             <Button title="Cicle cripto" kind="secondary" busy={busy === 'cc'} onPress={() => run('cc', () => client.cycle('crypto'), 'Cicle de cripto iniciat')} />
           </View>
         </View>
+      </Card>
+
+      <Card>
+        <H2>Conciliació amb els brokers</H2>
+        <Muted>
+          Cada nit es compara la cartera del bot amb el compte real d&apos;IBKR i Kraken. Si falten posicions o efectiu, o hi
+          ha saldos negatius, el bot es posa en pausa (els stops continuen actius).
+        </Muted>
+        {latestRecs.length === 0 ? <Muted>Encara no hi ha cap conciliació.</Muted> : null}
+        {latestRecs.map((r) => (
+          <View key={r.id} style={{ gap: 4 }}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+              <Body>
+                {r.broker} <Text style={{ color: t.textSecondary }}>· {dateTime(r.created_at)}</Text>
+              </Body>
+              <Badge text={RECONCILIATION_LABEL[r.status] ?? r.status} color={recColor(r.status)} />
+            </View>
+            {r.issues.map((i, idx) => (
+              <Muted key={idx} style={{ color: i.severity === 'warning' ? t.textSecondary : t.negative }}>
+                • {i.message}
+              </Muted>
+            ))}
+          </View>
+        ))}
+        <Button title="Concilia ara" kind="secondary" busy={busy === 'reconcile'} onPress={reconcileNow} />
       </Card>
 
       <Card style={{ borderColor: t.negative }}>

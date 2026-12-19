@@ -65,3 +65,18 @@ export const SIGNAL_LABEL: Record<string, string> = {
   neutral: 'Neutral',
   bearish: 'Baixista',
 };
+
+export const RECONCILIATION_LABEL: Record<string, string> = {
+  ok: 'Quadra',
+  warning: 'Avisos',
+  mismatch: 'Discrepància',
+  error: 'Sense dades',
+};
+
+export const PROPOSAL_STATUS_LABEL: Record<string, string> = {
+  pending: 'Pendent',
+  approved: 'Aprovada',
+  rejected: 'Rebutjada',
+  invalid: 'No vàlida',
+  revoked: 'Retirada',
+};

@@ -1,6 +1,10 @@
 /** Client de l'API de control d'Inversio. */
 
 import type {
+  ChangeProposal,
+  Reconciliation,
+  ReviewDetail,
+  ReviewSummary,
   AssetClass,
   BacktestDetail,
   BacktestSummary,
@@ -42,9 +46,9 @@ export class ApiClient {
     private timeoutMs = 20000,
   ) {}
 
-  async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  async request<T>(method: string, path: string, body?: unknown, timeoutMs = this.timeoutMs): Promise<T> {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     let res: Response;
     try {
       res = await fetch(`${this.baseUrl}${path}`, {
@@ -104,6 +108,18 @@ export class ApiClient {
   universe = () => this.request<UniverseAsset[]>('GET', '/universe');
   putUniverse = (assets: { symbol: string; asset_class: AssetClass; enabled: boolean; name?: string | null }[]) =>
     this.request<UniverseAsset[]>('PUT', '/universe', { assets });
+
+  reconciliations = (limit = 20) => this.request<Reconciliation[]>('GET', `/reconciliations?limit=${limit}`);
+  // La conciliació consulta els brokers: pot trigar més que una petició normal.
+  reconcile = () => this.request<Reconciliation[]>('POST', '/reconcile', undefined, 90000);
+
+  reviews = () => this.request<ReviewSummary[]>('GET', '/reviews');
+  review = (id: number | string) => this.request<ReviewDetail>('GET', `/reviews/${id}`);
+  runReview = () => this.request<{ status: string }>('POST', '/reviews/run');
+  approveProposal = (id: number, confirm: boolean) =>
+    this.request<ChangeProposal>('POST', `/proposals/${id}/approve`, { confirm });
+  rejectProposal = (id: number) => this.request<ChangeProposal>('POST', `/proposals/${id}/reject`);
+  revokeProposal = (id: number) => this.request<ChangeProposal>('POST', `/proposals/${id}/revoke`);
 
   backtests = () => this.request<BacktestSummary[]>('GET', '/backtests');
   backtest = (id: number) => this.request<BacktestDetail>('GET', `/backtests/${id}`);
