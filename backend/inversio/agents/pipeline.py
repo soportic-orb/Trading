@@ -67,6 +67,7 @@ class AssetContext:
     fundamentals: dict[str, Any] | None
     position: dict[str, Any] | None  # posició oberta, si n'hi ha
     portfolio: dict[str, Any]  # resum de la cartera
+    technical_only: bool = False  # backtesting: sense notícies ni fonaments històrics
 
 
 @dataclass
@@ -83,6 +84,8 @@ class AgentPipeline:
 
     def _analysts(self, ctx: AssetContext) -> dict[str, tuple[str, str]]:
         head = f"Actiu: {ctx.symbol} ({ctx.asset_class}).\n"
+        if ctx.technical_only:
+            return {"technical": (TECHNICAL_SYSTEM, head + wrap_data("indicadors_tecnics", ctx.indicators))}
         jobs: dict[str, tuple[str, str]] = {
             "technical": (
                 TECHNICAL_SYSTEM,
