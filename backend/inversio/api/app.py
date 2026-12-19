@@ -14,8 +14,9 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from inversio.backtest import BacktestConfig, BacktestService, estimated_llm_calls
 from inversio.engine import Engine
-from inversio.models import CashAccount, Decision, Device, Order, Position, UniverseAsset
+from inversio.models import BacktestRun, CashAccount, Decision, Device, Order, Position, UniverseAsset
 from inversio.risk import RiskLimits, loosened_fields
 from inversio.tax.report import build_annual_report
 
@@ -29,6 +30,10 @@ class KillRequest(BaseModel):
 
 class RiskLimitsUpdate(RiskLimits):
     confirm: bool = Field(False, description="Obligatori (Face ID a l'app) per afluixar límits")
+
+
+class BacktestRequest(BacktestConfig):
+    confirm: bool = Field(False, description="Obligatori amb l'estratègia d'agents (té cost d'API)")
 
 
 class DeviceIn(BaseModel):
@@ -59,6 +64,7 @@ def _d(x: Decimal | None, q: str = "0.01") -> str | None:
 def create_app(
     engine: Engine,
     api_token: str,
+    backtests: BacktestService | None = None,
     on_startup: Callable[[], None] | None = None,
     on_shutdown: Callable[[], None] | None = None,
 ) -> FastAPI:
@@ -284,5 +290,51 @@ def create_app(
             s.add(UniverseAsset(symbol=a.symbol, asset_class=a.asset_class, enabled=a.enabled, name=a.name))
         s.commit()
         return get_universe(s)
+
+    def _bt_summary(r: BacktestRun) -> dict[str, Any]:
+        cfg = r.config or {}
+        metrics = (r.result or {}).get("metrics", {})
+        return {
+            "id": r.id,
+            "created_at": r.created_at.isoformat(),
+            "finished_at": r.finished_at.isoformat() if r.finished_at else None,
+            "status": r.status,
+            "progress": r.progress,
+            "model": r.model,
+            "strategy": cfg.get("strategy"),
+            "start": cfg.get("start"),
+            "end": cfg.get("end"),
+            "assets": [a["symbol"] for a in cfg.get("assets", [])],
+            "strategy_return_pct": metrics.get("strategy", {}).get("all", {}).get("return_pct"),
+            "benchmark_return_pct": metrics.get("benchmark", {}).get("all", {}).get("return_pct"),
+            "error": r.error,
+        }
+
+    @app.post("/backtests", dependencies=[Auth], status_code=202)
+    def start_backtest(body: BacktestRequest) -> dict[str, Any]:
+        if backtests is None:
+            raise HTTPException(503, "Backtesting no disponible")
+        if body.end <= body.start:
+            raise HTTPException(422, "La data final ha de ser posterior a la inicial")
+        calls = estimated_llm_calls(body)
+        if calls and not body.confirm:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                {"message": "El backtest amb agents fa crides a Claude: confirma-ho (confirm: true)",
+                 "estimated_llm_calls": calls},
+            )
+        run_id = backtests.start(BacktestConfig(**body.model_dump(exclude={"confirm"})))
+        return {"id": run_id, "status": "running", "estimated_llm_calls": calls}
+
+    @app.get("/backtests", dependencies=[Auth])
+    def list_backtests(s: DB, limit: Annotated[int, Query(ge=1, le=100)] = 20) -> list[dict[str, Any]]:
+        return [_bt_summary(r) for r in s.scalars(select(BacktestRun).order_by(BacktestRun.id.desc()).limit(limit))]
+
+    @app.get("/backtests/{run_id}", dependencies=[Auth])
+    def get_backtest(run_id: int, s: DB) -> dict[str, Any]:
+        r = s.get(BacktestRun, run_id)
+        if r is None:
+            raise HTTPException(404, "Backtest no trobat")
+        return _bt_summary(r) | {"config": r.config, "result": r.result}
 
     return app
