@@ -5,18 +5,32 @@ import secrets
 from concurrent.futures import ThreadPoolExecutor
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Annotated, Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from inversio.backtest import BacktestConfig, BacktestService, estimated_llm_calls
 from inversio.engine import Engine
-from inversio.models import BacktestRun, CashAccount, Decision, Device, Order, Position, UniverseAsset
+from inversio.models import (
+    BacktestRun,
+    CashAccount,
+    ChangeProposal,
+    Decision,
+    Device,
+    Order,
+    Position,
+    Reconciliation,
+    UniverseAsset,
+    WeeklyReview,
+)
+from inversio.reconcile import reconcile
+from inversio.review import NeedsConfirmation, WeeklyReviewer, apply_proposal, pending_count
 from inversio.risk import RiskLimits, loosened_fields
 from inversio.tax.report import build_annual_report
 
@@ -30,6 +44,10 @@ class KillRequest(BaseModel):
 
 class RiskLimitsUpdate(RiskLimits):
     confirm: bool = Field(False, description="Obligatori (Face ID a l'app) per afluixar límits")
+
+
+class ApproveRequest(BaseModel):
+    confirm: bool = Field(False, description="Obligatori (Face ID a l'app) si la proposta afluixa límits")
 
 
 class BacktestRequest(BacktestConfig):
@@ -80,6 +98,46 @@ def _decision(d: Decision) -> dict[str, Any]:
     }
 
 
+def _reconciliation(r: Reconciliation) -> dict[str, Any]:
+    return {
+        "id": r.id,
+        "created_at": r.created_at.isoformat(),
+        "broker": r.broker,
+        "status": r.status,
+        "issues": r.issues,
+        "snapshot": r.snapshot,
+    }
+
+
+def _proposal(p: ChangeProposal) -> dict[str, Any]:
+    return {
+        "id": p.id,
+        "review_id": p.review_id,
+        "created_at": p.created_at.isoformat(),
+        "kind": p.kind,
+        "payload": p.payload,
+        "rationale": p.rationale,
+        "status": p.status,
+        "status_note": p.status_note,
+        "decided_at": p.decided_at.isoformat() if p.decided_at else None,
+    }
+
+
+def _review(r: WeeklyReview, proposals: list[ChangeProposal] | None = None) -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "id": r.id,
+        "created_at": r.created_at.isoformat(),
+        "period_start": r.period_start.isoformat(),
+        "period_end": r.period_end.isoformat(),
+        "model": r.model,
+        "summary": r.summary,
+        "error": r.error,
+    }
+    if proposals is not None:
+        out |= {"details": r.details, "stats": r.stats, "proposals": [_proposal(p) for p in proposals]}
+    return out
+
+
 def _d(x: Decimal | None, q: str = "0.01") -> str | None:
     return None if x is None else str(x.quantize(Decimal(q)))
 
@@ -88,6 +146,7 @@ def create_app(
     engine: Engine,
     api_token: str,
     backtests: BacktestService | None = None,
+    reviewer: WeeklyReviewer | None = None,
     on_startup: Callable[[], None] | None = None,
     on_shutdown: Callable[[], None] | None = None,
 ) -> FastAPI:
@@ -102,10 +161,11 @@ def create_app(
         if on_shutdown:
             on_shutdown()
 
-    app = FastAPI(title="Inversio", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="Inversio", version="0.3.0", lifespan=lifespan)
     # Un sol fil per als cicles manuals: mai dos cicles manuals alhora.
     app.state.cycle_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="cycle")
     app.state.last_cycle = None
+    app.state.last_review = None
 
     def auth(creds: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]) -> None:
         if creds is None or not secrets.compare_digest(creds.credentials.encode(), api_token.encode()):
@@ -123,8 +183,11 @@ def create_app(
         return {"status": "ok"}
 
     @app.get("/status", dependencies=[Auth])
-    def get_status() -> dict[str, Any]:
-        return engine.status_summary()
+    def get_status(s: DB) -> dict[str, Any]:
+        last = {}
+        for r in s.scalars(select(Reconciliation).order_by(Reconciliation.id.desc()).limit(20)):
+            last.setdefault(r.broker, {"status": r.status, "created_at": r.created_at.isoformat()})
+        return engine.status_summary() | {"pending_proposals": pending_count(s), "reconciliation": last}
 
     @app.get("/portfolio", dependencies=[Auth])
     def portfolio(s: DB) -> dict[str, Any]:
@@ -298,6 +361,99 @@ def create_app(
             s.add(UniverseAsset(symbol=a.symbol, asset_class=a.asset_class, enabled=a.enabled, name=a.name))
         s.commit()
         return get_universe(s)
+
+    @app.get("/reconciliations", dependencies=[Auth])
+    def list_reconciliations(s: DB, limit: Annotated[int, Query(ge=1, le=200)] = 30) -> list[dict[str, Any]]:
+        stmt = select(Reconciliation).order_by(Reconciliation.id.desc()).limit(limit)
+        return [_reconciliation(r) for r in s.scalars(stmt)]
+
+    @app.post("/reconcile", dependencies=[Auth])
+    def reconcile_now() -> list[dict[str, Any]]:
+        return [_reconciliation(r) for r in reconcile(engine)]
+
+    @app.get("/reviews", dependencies=[Auth])
+    def list_reviews(s: DB, limit: Annotated[int, Query(ge=1, le=100)] = 20) -> list[dict[str, Any]]:
+        out = []
+        for r in s.scalars(select(WeeklyReview).order_by(WeeklyReview.id.desc()).limit(limit)):
+            props = list(s.scalars(select(ChangeProposal).where(ChangeProposal.review_id == r.id)))
+            out.append(_review(r) | {
+                "proposals": len(props),
+                "pending_proposals": sum(1 for p in props if p.status == "pending"),
+            })
+        return out
+
+    @app.get("/reviews/{review_id}", dependencies=[Auth])
+    def get_review(review_id: int, s: DB) -> dict[str, Any]:
+        r = s.get(WeeklyReview, review_id)
+        if r is None:
+            raise HTTPException(404, "Autoavaluació no trobada")
+        props = list(s.scalars(select(ChangeProposal).where(ChangeProposal.review_id == r.id).order_by(ChangeProposal.id)))
+        return _review(r, props)
+
+    @app.post("/reviews/run", dependencies=[Auth], status_code=202)
+    def run_review() -> dict[str, str]:
+        if reviewer is None:
+            raise HTTPException(503, "Autoavaluació no disponible")
+
+        def go() -> None:
+            try:
+                reviewer.run()
+            except Exception:
+                log.exception("Error a l'autoavaluació manual")
+
+        app.state.last_review = app.state.cycle_executor.submit(go)
+        return {"status": "started"}
+
+    @app.get("/proposals", dependencies=[Auth])
+    def list_proposals(
+        s: DB, status_filter: Annotated[str | None, Query(alias="status")] = "pending"
+    ) -> list[dict[str, Any]]:
+        stmt = select(ChangeProposal).order_by(ChangeProposal.id.desc()).limit(200)
+        if status_filter:
+            stmt = stmt.where(ChangeProposal.status == status_filter)
+        return [_proposal(p) for p in s.scalars(stmt)]
+
+    def _get_proposal(s: Session, proposal_id: int) -> ChangeProposal:
+        p = s.get(ChangeProposal, proposal_id)
+        if p is None:
+            raise HTTPException(404, "Proposta no trobada")
+        return p
+
+    @app.post("/proposals/{proposal_id}/approve", dependencies=[Auth])
+    def approve_proposal(proposal_id: int, body: ApproveRequest, s: DB) -> dict[str, Any]:
+        p = _get_proposal(s, proposal_id)
+        try:
+            apply_proposal(engine, s, p, body.confirm)
+        except NeedsConfirmation as exc:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                {"message": "Aquesta proposta afluixa límits: requereix confirmació (confirm: true)",
+                 "loosened": exc.loosened},
+            ) from exc
+        except (ValueError, ValidationError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+        s.commit()
+        return _proposal(p)
+
+    @app.post("/proposals/{proposal_id}/reject", dependencies=[Auth])
+    def reject_proposal(proposal_id: int, s: DB) -> dict[str, Any]:
+        p = _get_proposal(s, proposal_id)
+        if p.status != "pending":
+            raise HTTPException(422, f"La proposta ja està en estat '{p.status}'")
+        p.status = "rejected"
+        p.decided_at = datetime.now(UTC)
+        s.commit()
+        return _proposal(p)
+
+    @app.post("/proposals/{proposal_id}/revoke", dependencies=[Auth])
+    def revoke_lesson(proposal_id: int, s: DB) -> dict[str, Any]:
+        p = _get_proposal(s, proposal_id)
+        if p.kind != "lesson" or p.status != "approved":
+            raise HTTPException(422, "Només es poden retirar lliçons aprovades")
+        p.status = "revoked"
+        p.decided_at = datetime.now(UTC)
+        s.commit()
+        return _proposal(p)
 
     def _bt_summary(r: BacktestRun) -> dict[str, Any]:
         cfg = r.config or {}
