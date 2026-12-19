@@ -1,0 +1,43 @@
+# Inversio: API + PostgreSQL + IB Gateway (compte paper).
+# L'API només s'exposa a 127.0.0.1 (o a la IP de Tailscale amb API_BIND): mai a internet.
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-inversio}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defineix POSTGRES_PASSWORD a .env}
+      POSTGRES_DB: ${POSTGRES_DB:-inversio}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-inversio}"]
+      interval: 10s
+      retries: 5
+
+  ib-gateway:
+    image: ghcr.io/gnzsnz/ib-gateway:stable
+    restart: unless-stopped
+    profiles: ["ibkr"]
+    environment:
+      TWS_USERID: ${TWS_USERID:-}
+      TWS_PASSWORD: ${TWS_PASSWORD:-}
+      TRADING_MODE: paper
+      READ_ONLY_API: "no"
+      TZ: Europe/Madrid
+    # Sense ports publicats: només l'API hi accedeix per la xarxa interna (port 4004 = paper).
+
+  api:
+    build: ./backend
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-inversio}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-inversio}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "${API_BIND:-127.0.0.1}:8000:8000"
+
+volumes:
+  pgdata:
