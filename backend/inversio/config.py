@@ -1,5 +1,6 @@
 """Configuració del sistema, llegida de variables d'entorn (vegeu .env.example)."""
 
+from datetime import date
 from decimal import Decimal
 from functools import lru_cache
 from typing import Literal
@@ -22,6 +23,9 @@ class Settings(BaseSettings):
     anthropic_model: str = "claude-opus-5-5"
     anthropic_effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
     anthropic_max_tokens: int = 16000
+    # Tall de coneixement del model (per separar el backtesting dins i fora de mostra).
+    # Actualitza-ho si canvies de model.
+    model_knowledge_cutoff: date = date(2026, 6, 1)
 
     # --- Brokers ---
     # "ibkr" fa servir IB Gateway (compte paper); "simulated" és un broker simulat amb preus reals.

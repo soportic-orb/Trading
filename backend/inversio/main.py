@@ -7,6 +7,7 @@ from fastapi import FastAPI
 from inversio.agents.llm import ClaudeLLM
 from inversio.agents.pipeline import AgentPipeline
 from inversio.api.app import create_app
+from inversio.backtest import BacktestService
 from inversio.brokers.base import Broker
 from inversio.brokers.ibkr import IBKRBroker
 from inversio.brokers.simulated import SimulatedBroker
@@ -35,11 +36,12 @@ def build(settings: Settings) -> FastAPI:
     brokers["crypto"] = SimulatedBroker("paper-crypto", market, settings.paper_fee_rate)
 
     llm = ClaudeLLM(settings.anthropic_model, settings.anthropic_effort, settings.anthropic_max_tokens)
+    pipeline = AgentPipeline(llm)
     engine = Engine(
         sf,
         market,
         brokers,
-        AgentPipeline(llm),
+        pipeline,
         ExpoNotifier(sf, settings.expo_push_url),
         EngineConfig(
             stock_starting_cash_eur=settings.stock_starting_cash_eur,
@@ -55,6 +57,7 @@ def build(settings: Settings) -> FastAPI:
     return create_app(
         engine,
         settings.api_token,
+        backtests=BacktestService(sf, market, pipeline, settings.anthropic_model, settings.model_knowledge_cutoff),
         on_startup=scheduler.start if scheduler else None,
         on_shutdown=(lambda: scheduler.shutdown(wait=False)) if scheduler else None,
     )

@@ -41,6 +41,9 @@ def test_status_portfolio_orders_decisions(client, engine, llm) -> None:  # type
     dec = client.get("/decisions", headers=H).json()
     assert dec[0]["analysts"]["technical"]["signal"] == "bullish"
     assert dec[0]["risk_approved"] is True
+    one = client.get(f"/decisions/{dec[0]['id']}", headers=H).json()
+    assert one["rationale"] == dec[0]["rationale"]
+    assert client.get("/decisions/9999", headers=H).status_code == 404
     eq = client.get("/equity?days=7", headers=H).json()
     assert len(eq) >= 1
 
