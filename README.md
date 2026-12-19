@@ -51,6 +51,7 @@ Totes les rutes (excepte `/health`) requereixen `Authorization: Bearer $API_TOKE
 | GET | `/status` | Estat del bot, patrimoni, P&L del dia, drawdown |
 | GET | `/portfolio` | Posicions amb P&L, stop i objectiu; efectiu per broker |
 | GET | `/decisions` | Diari: raonament dels agents i veredicte de risc (`limit`, `symbol`, `before_id`) |
+| GET | `/decisions/{id}` | Una decisió concreta |
 | GET | `/orders` | Ordres (`limit`, `status`) |
 | GET | `/equity` | Evolució del patrimoni (`days`) |
 | GET | `/tax/{any}` | Informe fiscal anual |
@@ -60,6 +61,20 @@ Totes les rutes (excepte `/health`) requereixen `Authorization: Bearer $API_TOKE
 | POST | `/bot/kill` | Aturada d'emergència: cancel·la ordres i ven tot (`{"confirm": true}`) |
 | POST | `/cycle/{stock\|crypto}` | Executa un cicle ara |
 | POST | `/devices` | Registra un token d'Expo Push |
+| POST | `/backtests` | Llança un backtest (amb agents cal `confirm: true`: sense, retorna 409 amb el cost estimat) |
+| GET | `/backtests`, `/backtests/{id}` | Llista i resultat dels backtests |
+
+## Backtesting
+
+Reprodueix una estratègia amb dades històriques (Yahoo Finance, valorades en euros amb el canvi
+històric) i la compara amb comprar i mantenir l'S&P 500 (SPY). Passa pel mateix mòdul de risc.
+
+- `strategy: "sma"`: referència determinista (creuament de mitjanes), sense cost.
+- `strategy: "agents"`: el decisor amb només l'analista tècnic. Per evitar biaix d'anticipació, el
+  model només veu barres fins al dia de la decisió, els actius s'anonimitzen (`ACTIU_A`, preus
+  rebasats a 100, sense dates) i l'ordre s'executa a l'obertura de l'endemà.
+- Les mètriques es separen abans i després de `MODEL_KNOWLEDGE_CUTOFF`: només el tram posterior és
+  realment fora de mostra. Cada pas fa ~2 crides a Claude per actiu.
 
 ## Posada en marxa
 
@@ -83,8 +98,12 @@ pytest -q
 
 Els tests fan servir SQLite en memòria i fakes: sense xarxa ni crides reals a Claude.
 
+## App iOS
+
+L'app és a [`app/`](app/README.md): instruccions de Tailscale, EAS Build i TestFlight.
+
 ## Fases
 
-- **Fase 1 (aquesta):** backend complet en paper trading.
-- **Fase 2:** app iOS amb Expo, notificacions push, backtesting.
+- **Fase 1:** backend complet en paper trading.
+- **Fase 2 (aquesta):** app iOS amb Expo, notificacions push, backtesting.
 - **Fase 3:** mode live amb capital petit (només quan l'usuari ho demani), conciliació diària i autoavaluació.
