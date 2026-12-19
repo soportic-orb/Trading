@@ -40,6 +40,11 @@ class Issue:
         return {"severity": self.severity, "kind": self.kind, "message": self.message, "symbol": self.symbol}
 
 
+def _fmt(x: Decimal) -> str:
+    """Quantitat sense zeros sobrants (2.0000000000 → 2)."""
+    return format(x.normalize(), "f")
+
+
 def _broker_qty(account: BrokerAccount, symbol: str, asset_class: str) -> Decimal:
     if symbol in account.positions:
         return account.positions[symbol]
@@ -62,12 +67,12 @@ def compare(
         if real < p.qty - tol:
             issues.append(Issue(
                 "mismatch", "position_missing",
-                f"{p.symbol}: el bot té {p.qty} però al compte n'hi ha {real}.", p.symbol,
+                f"{p.symbol}: el bot té {_fmt(p.qty)} però al compte n'hi ha {_fmt(real)}.", p.symbol,
             ))
         elif real > p.qty + tol:
             issues.append(Issue(
                 "warning", "position_extra",
-                f"{p.symbol}: al compte n'hi ha {real} i el bot en gestiona {p.qty} "
+                f"{p.symbol}: al compte n'hi ha {_fmt(real)} i el bot en gestiona {_fmt(p.qty)} "
                 "(la resta pot ser teva i el bot no la tocarà).", p.symbol,
             ))
 
@@ -76,7 +81,7 @@ def compare(
         if amount < 0:
             issues.append(Issue(
                 "mismatch", "negative_cash",
-                f"Saldo negatiu en {ccy} ({amount}): seria un préstec o marge. Revisa el compte.",
+                f"Saldo negatiu en {ccy} ({_fmt(amount)}): seria un préstec o marge. Revisa el compte.",
             ))
         real_cash += amount * eur_per_unit(ccy)
     # El compte pot tenir més efectiu (de l'usuari); el problema és que en tingui menys que el bot.
@@ -114,10 +119,10 @@ def reconcile(engine: Engine) -> list[Reconciliation]:
                 issues = compare(account, positions, bot_cash, engine.market.eur_per_unit)
                 rec.issues = [i.as_dict() for i in issues]
                 rec.snapshot = {
-                    "cash": {k: str(v) for k, v in account.cash.items()},
-                    "positions": {k: str(v) for k, v in account.positions.items()},
+                    "cash": {k: _fmt(v) for k, v in account.cash.items()},
+                    "positions": {k: _fmt(v) for k, v in account.positions.items()},
                     "bot_cash_eur": str(bot_cash.quantize(Decimal("0.01"))),
-                    "bot_positions": {p.symbol: str(p.qty) for p in positions},
+                    "bot_positions": {p.symbol: _fmt(p.qty) for p in positions},
                 }
                 severities = {i.severity for i in issues}
                 rec.status = "mismatch" if "mismatch" in severities else "warning" if severities else "ok"
