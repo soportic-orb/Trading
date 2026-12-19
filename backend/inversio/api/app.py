@@ -57,6 +57,29 @@ class UniverseUpdate(BaseModel):
     assets: list[UniverseItem] = Field(max_length=100)
 
 
+def _decision(d: Decision) -> dict[str, Any]:
+    return {
+        "id": d.id,
+        "created_at": d.created_at.isoformat(),
+        "cycle_id": d.cycle_id,
+        "symbol": d.symbol,
+        "asset_class": d.asset_class,
+        "model": d.model,
+        "action": d.action,
+        "confidence": d.confidence,
+        "size_pct": d.size_pct,
+        "stop_loss_pct": d.stop_loss_pct,
+        "target_pct": d.target_pct,
+        "horizon_days": d.horizon_days,
+        "rationale": d.rationale,
+        "analysts": d.analysts,
+        "risk_approved": d.risk_approved,
+        "risk_reasons": d.risk_reasons,
+        "order_id": d.order_id,
+        "error": d.error,
+    }
+
+
 def _d(x: Decimal | None, q: str = "0.01") -> str | None:
     return None if x is None else str(x.quantize(Decimal(q)))
 
@@ -141,29 +164,14 @@ def create_app(
             stmt = stmt.where(Decision.symbol == symbol.upper())
         if before_id:
             stmt = stmt.where(Decision.id < before_id)
-        return [
-            {
-                "id": d.id,
-                "created_at": d.created_at.isoformat(),
-                "cycle_id": d.cycle_id,
-                "symbol": d.symbol,
-                "asset_class": d.asset_class,
-                "model": d.model,
-                "action": d.action,
-                "confidence": d.confidence,
-                "size_pct": d.size_pct,
-                "stop_loss_pct": d.stop_loss_pct,
-                "target_pct": d.target_pct,
-                "horizon_days": d.horizon_days,
-                "rationale": d.rationale,
-                "analysts": d.analysts,
-                "risk_approved": d.risk_approved,
-                "risk_reasons": d.risk_reasons,
-                "order_id": d.order_id,
-                "error": d.error,
-            }
-            for d in s.scalars(stmt)
-        ]
+        return [_decision(d) for d in s.scalars(stmt)]
+
+    @app.get("/decisions/{decision_id}", dependencies=[Auth])
+    def decision(decision_id: int, s: DB) -> dict[str, Any]:
+        d = s.get(Decision, decision_id)
+        if d is None:
+            raise HTTPException(404, "Decisió no trobada")
+        return _decision(d)
 
     @app.get("/orders", dependencies=[Auth])
     def orders(
