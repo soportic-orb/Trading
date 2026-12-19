@@ -41,3 +41,6 @@ example
 # generated native folders
 /ios
 /android
+
+# Configuració local de Claude Code de la plantilla
+.claude/
