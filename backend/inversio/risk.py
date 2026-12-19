@@ -116,9 +116,16 @@ def _round_down(qty: Decimal, step: Decimal) -> Decimal:
 
 
 class RiskManager:
-    def __init__(self, limits: RiskLimits, slippage: Decimal = Decimal("0.002")):
+    def __init__(
+        self,
+        limits: RiskLimits,
+        slippage: Decimal = Decimal("0.002"),
+        max_order_eur: Decimal | None = None,
+    ):
         self.limits = limits
         self.slippage = slippage
+        # Mode live: import màxim d'una compra (configuració del servidor, no editable des de l'app).
+        self.max_order_eur = max_order_eur
 
     def evaluate(
         self,
@@ -191,6 +198,10 @@ class RiskManager:
         if budget > view.cash_eur:
             reasons.append("Limitat per l'efectiu disponible (sense palanquejament).")
             budget = view.cash_eur
+
+        if self.max_order_eur is not None and budget > self.max_order_eur:
+            reasons.append(f"Limitat a {self.max_order_eur} € per ordre (mode live).")
+            budget = self.max_order_eur
 
         limit = (p.price * (1 + self.slippage)).quantize(Decimal("0.0001"))
         unit_eur = limit * p.eur_per_unit

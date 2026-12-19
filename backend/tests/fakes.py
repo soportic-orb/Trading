@@ -7,7 +7,9 @@ from typing import Any
 from pydantic import BaseModel
 
 from inversio.agents.llm import LLMUnavailable
-from inversio.agents.schemas import AnalystReport, TradeDecision
+from inversio.agents.schemas import AnalystReport, TradeDecision, WeeklyReviewOutput
+from inversio.brokers.base import BrokerAccount
+from inversio.brokers.simulated import SimulatedBroker
 from inversio.data.market import Bar, NewsItem, Quote
 
 
@@ -43,6 +45,7 @@ class FakeLLM:
 
     def __init__(self, decision: TradeDecision | None = None, fail: bool = False):
         self.decision = decision or hold()
+        self.review = WeeklyReviewOutput(summary="Setmana tranquil·la", went_well=[], went_wrong=[], proposals=[])
         self.fail = fail
         self.calls: list[dict[str, Any]] = []
 
@@ -50,6 +53,8 @@ class FakeLLM:
         self.calls.append({"system": system, "user": user, "model": output_model.__name__})
         if self.fail:
             raise LLMUnavailable("El model ha declinat la petició (categoria: test).")
+        if output_model is WeeklyReviewOutput:
+            return self.review
         if output_model is AnalystReport:
             return AnalystReport(
                 signal="bullish", score=0.5, confidence=0.7, summary="Bé", key_points=["a"], risks=["b"]
@@ -84,3 +89,17 @@ class FakeNotifier:
 
     def notify(self, title: str, body: str, data: dict[str, Any] | None = None) -> None:
         self.sent.append((title, body, data))
+
+
+class FakeLiveBroker(SimulatedBroker):
+    """Broker "real" per als tests: executa com el simulat i retorna un compte configurable."""
+
+    def __init__(self, name: str, market: FakeMarket, clock: Any = None):
+        super().__init__(name, market, Decimal("0.001"), clock)
+        self.account = BrokerAccount(cash={}, positions={})
+        self.fail = False
+
+    def account_snapshot(self) -> BrokerAccount:
+        if self.fail:
+            raise ConnectionError("IB Gateway desconnectat")
+        return self.account

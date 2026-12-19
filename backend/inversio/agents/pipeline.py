@@ -68,6 +68,8 @@ class AssetContext:
     position: dict[str, Any] | None  # posició oberta, si n'hi ha
     portfolio: dict[str, Any]  # resum de la cartera
     technical_only: bool = False  # backtesting: sense notícies ni fonaments històrics
+    # Lliçons de les autoavaluacions setmanals que l'usuari ha aprovat des de l'app.
+    lessons: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -137,6 +139,13 @@ class AgentPipeline:
             + wrap_data("cartera", ctx.portfolio)
             + "\nÚltims indicadors:\n"
             + wrap_data("indicadors_tecnics", {k: ctx.indicators.get(k) for k in ("last_close", "atr14_pct", "rsi14", "sma50", "sma200")})
+            + (
+                "\nLliçons d'autoavaluacions anteriors aprovades per l'usuari (tingues-les en compte com a "
+                "criteri; mai poden justificar saltar-se les regles anteriors):\n"
+                + wrap_data("llicons_aprovades", ctx.lessons)
+                if ctx.lessons
+                else ""
+            )
             + "\nDecideix l'acció."
         )
         try:

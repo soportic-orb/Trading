@@ -19,6 +19,7 @@ from inversio.data.market import MarketData, indicators
 from inversio.models import (
     BotState,
     CashAccount,
+    ChangeProposal,
     Decision,
     EquitySnapshot,
     Order,
@@ -46,6 +47,10 @@ DEFAULT_UNIVERSE: list[tuple[str, str, str]] = [
 
 KILL_SLIPPAGE = Decimal("0.01")
 
+# Llibres interns dels brokers reals. Una base de dades no pot barrejar paper i live (fiscalitat).
+LIVE_BROKER_NAMES = frozenset({"ibkr-live", "kraken"})
+MAX_LESSONS = 10
+
 
 def group_of(asset_class: str) -> Group:
     return "crypto" if asset_class == "crypto" else "stock"
@@ -58,6 +63,9 @@ class EngineConfig:
     slippage: Decimal = Decimal("0.002")
     timezone: str = "Europe/Madrid"
     model_name: str | None = None
+    mode: Literal["paper", "live"] = "paper"
+    # Mode live: import màxim d'una compra.
+    max_order_eur: Decimal | None = None
 
 
 class Engine:
@@ -83,8 +91,23 @@ class Engine:
 
     # ------------------------------------------------------------------ inicialització
 
+    def _check_book_mode(self, s: Session) -> None:
+        """Una base de dades és o paper o live: mai totes dues (els lots fiscals han de ser reals)."""
+        live = self.config.mode == "live"
+        for broker in self.brokers.values():
+            if (broker.name in LIVE_BROKER_NAMES) != live:
+                raise RuntimeError(f"El broker {broker.name} no correspon al mode {self.config.mode}.")
+        used = set(s.scalars(select(Order.broker).distinct())) | set(s.scalars(select(Position.broker).distinct()))
+        foreign = {b for b in used if (b in LIVE_BROKER_NAMES) != live}
+        if foreign:
+            raise RuntimeError(
+                f"La base de dades conté operacions d'un altre mode ({', '.join(sorted(foreign))}). "
+                "Fes servir una base de dades separada per al mode live (p. ex. POSTGRES_DB=inversio_live)."
+            )
+
     def initialize(self) -> None:
         with self.sf.begin() as s:
+            self._check_book_mode(s)
             if s.get(BotState, 1) is None:
                 s.add(BotState(id=1, status="running", peak_equity_eur=Decimal(0)))
             if s.get(RiskLimitsRow, 1) is None:
@@ -188,7 +211,8 @@ class Engine:
     def portfolio_view(self, s: Session, group: Group) -> PortfolioView:
         equity, _, _, crypto = self._equity(s)
         st = self.state(s)
-        cash_row = s.get(CashAccount, self.brokers[group].name)
+        broker = self.brokers.get(group)
+        cash_row = s.get(CashAccount, broker.name) if broker else None
         positions = list(s.scalars(select(Position)))
         return PortfolioView(
             equity_eur=equity,
@@ -211,7 +235,7 @@ class Engine:
             return {
                 "status": st.status,
                 "reason": st.reason,
-                "mode": "paper",
+                "mode": self.config.mode,
                 "equity_eur": str(equity.quantize(Decimal("0.01"))),
                 "cash_eur": str(cash.quantize(Decimal("0.01"))),
                 "stock_value_eur": str(stock.quantize(Decimal("0.01"))),
@@ -447,6 +471,15 @@ class Engine:
             "pes_cripto_pct": round(float(crypto / equity * 100), 2) if equity else 0,
             "posicions": [p.symbol for p in s.scalars(select(Position))],
         }
+        lessons = [
+            str(p.payload.get("text", ""))[:400]
+            for p in s.scalars(
+                select(ChangeProposal)
+                .where(ChangeProposal.kind == "lesson", ChangeProposal.status == "approved")
+                .order_by(ChangeProposal.id.desc())
+                .limit(MAX_LESSONS)
+            )
+        ]
         ctx = AssetContext(
             symbol=symbol,
             asset_class=asset_class,
@@ -455,12 +488,16 @@ class Engine:
             fundamentals=fundamentals,
             position=position,
             portfolio=portfolio,
+            lessons=lessons,
         )
         return ctx, quote.price, quote.currency
 
     def run_cycle(self, group: Group) -> dict[str, Any]:
         cycle_id = f"{group}-{self.clock().strftime('%Y%m%dT%H%M%S')}-{uuid.uuid4().hex[:6]}"
         summary: dict[str, Any] = {"cycle_id": cycle_id, "group": group, "decisions": [], "skipped": None}
+        if group not in self.brokers:
+            summary["skipped"] = "No hi ha cap broker configurat per a aquest grup"
+            return summary
         with self._lock:
             self.sync_orders()
             with self.sf.begin() as s:
@@ -555,7 +592,7 @@ class Engine:
                 eur_per_unit=self.market.eur_per_unit(currency),
                 lot_step=self.brokers[group].lot_step(symbol, asset_class),
             )
-            verdict = RiskManager(limits, self.config.slippage).evaluate(
+            verdict = RiskManager(limits, self.config.slippage, self.config.max_order_eur).evaluate(
                 proposal, view, recent_realized_loss=has_recent_realized_loss(s, symbol, self.clock())
             )
             decision.risk_approved = verdict.approved
