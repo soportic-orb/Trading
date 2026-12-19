@@ -1,0 +1,288 @@
+"""API de control (FastAPI). Autenticació amb token Bearer. Pensada per exposar-se només per Tailscale."""
+
+import logging
+import secrets
+from concurrent.futures import ThreadPoolExecutor
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from decimal import Decimal
+from typing import Annotated, Any, Literal
+
+from fastapi import Depends, FastAPI, HTTPException, Query, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import delete, select
+from sqlalchemy.orm import Session
+
+from inversio.engine import Engine
+from inversio.models import CashAccount, Decision, Device, Order, Position, UniverseAsset
+from inversio.risk import RiskLimits, loosened_fields
+from inversio.tax.report import build_annual_report
+
+log = logging.getLogger(__name__)
+bearer = HTTPBearer(auto_error=False)
+
+
+class KillRequest(BaseModel):
+    confirm: bool = False
+
+
+class RiskLimitsUpdate(RiskLimits):
+    confirm: bool = Field(False, description="Obligatori (Face ID a l'app) per afluixar límits")
+
+
+class DeviceIn(BaseModel):
+    token: str = Field(min_length=10, max_length=256)
+    platform: Literal["ios", "android"] = "ios"
+
+
+class UniverseItem(BaseModel):
+    symbol: str = Field(min_length=1, max_length=32)
+    asset_class: Literal["stock", "etf", "crypto"]
+    enabled: bool = True
+    name: str | None = None
+
+    @field_validator("symbol")
+    @classmethod
+    def _upper(cls, v: str) -> str:
+        return v.strip().upper()
+
+
+class UniverseUpdate(BaseModel):
+    assets: list[UniverseItem] = Field(max_length=100)
+
+
+def _d(x: Decimal | None, q: str = "0.01") -> str | None:
+    return None if x is None else str(x.quantize(Decimal(q)))
+
+
+def create_app(
+    engine: Engine,
+    api_token: str,
+    on_startup: Callable[[], None] | None = None,
+    on_shutdown: Callable[[], None] | None = None,
+) -> FastAPI:
+    if not api_token or len(api_token) < 16:
+        raise ValueError("API_TOKEN ha de tenir com a mínim 16 caràcters.")
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        if on_startup:
+            on_startup()
+        yield
+        if on_shutdown:
+            on_shutdown()
+
+    app = FastAPI(title="Inversio", version="0.1.0", lifespan=lifespan)
+    # Un sol fil per als cicles manuals: mai dos cicles manuals alhora.
+    app.state.cycle_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="cycle")
+    app.state.last_cycle = None
+
+    def auth(creds: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]) -> None:
+        if creds is None or not secrets.compare_digest(creds.credentials.encode(), api_token.encode()):
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Token no vàlid", headers={"WWW-Authenticate": "Bearer"})
+
+    def db() -> Any:
+        with engine.sf() as s:
+            yield s
+
+    Auth = Depends(auth)
+    DB = Annotated[Session, Depends(db)]
+
+    @app.get("/health")
+    def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @app.get("/status", dependencies=[Auth])
+    def get_status() -> dict[str, Any]:
+        return engine.status_summary()
+
+    @app.get("/portfolio", dependencies=[Auth])
+    def portfolio(s: DB) -> dict[str, Any]:
+        positions = []
+        for p in s.scalars(select(Position).order_by(Position.symbol)):
+            value = engine.position_value_eur(p)
+            positions.append(
+                {
+                    "symbol": p.symbol,
+                    "asset_class": p.asset_class,
+                    "broker": p.broker,
+                    "qty": str(p.qty),
+                    "currency": p.currency,
+                    "last_price": _d(p.last_price, "0.0001"),
+                    "value_eur": _d(value),
+                    "cost_eur": _d(p.cost_eur),
+                    "pnl_eur": _d(value - p.cost_eur),
+                    "pnl_pct": round(float((value / p.cost_eur - 1) * 100), 2) if p.cost_eur else None,
+                    "stop_price": _d(p.stop_price, "0.0001"),
+                    "target_price": _d(p.target_price, "0.0001"),
+                    "opened_at": p.opened_at.isoformat(),
+                    "price_updated_at": p.last_price_at.isoformat() if p.last_price_at else None,
+                }
+            )
+        cash = [{"broker": c.broker, "cash_eur": _d(c.cash_eur)} for c in s.scalars(select(CashAccount))]
+        return {"positions": positions, "cash": cash}
+
+    @app.get("/decisions", dependencies=[Auth])
+    def decisions(
+        s: DB,
+        limit: Annotated[int, Query(ge=1, le=500)] = 50,
+        symbol: str | None = None,
+        before_id: int | None = None,
+    ) -> list[dict[str, Any]]:
+        stmt = select(Decision).order_by(Decision.id.desc()).limit(limit)
+        if symbol:
+            stmt = stmt.where(Decision.symbol == symbol.upper())
+        if before_id:
+            stmt = stmt.where(Decision.id < before_id)
+        return [
+            {
+                "id": d.id,
+                "created_at": d.created_at.isoformat(),
+                "cycle_id": d.cycle_id,
+                "symbol": d.symbol,
+                "asset_class": d.asset_class,
+                "model": d.model,
+                "action": d.action,
+                "confidence": d.confidence,
+                "size_pct": d.size_pct,
+                "stop_loss_pct": d.stop_loss_pct,
+                "target_pct": d.target_pct,
+                "horizon_days": d.horizon_days,
+                "rationale": d.rationale,
+                "analysts": d.analysts,
+                "risk_approved": d.risk_approved,
+                "risk_reasons": d.risk_reasons,
+                "order_id": d.order_id,
+                "error": d.error,
+            }
+            for d in s.scalars(stmt)
+        ]
+
+    @app.get("/orders", dependencies=[Auth])
+    def orders(
+        s: DB,
+        limit: Annotated[int, Query(ge=1, le=500)] = 50,
+        status_filter: Annotated[str | None, Query(alias="status")] = None,
+    ) -> list[dict[str, Any]]:
+        stmt = select(Order).order_by(Order.id.desc()).limit(limit)
+        if status_filter:
+            stmt = stmt.where(Order.status == status_filter)
+        return [
+            {
+                "id": o.id,
+                "created_at": o.created_at.isoformat(),
+                "symbol": o.symbol,
+                "asset_class": o.asset_class,
+                "broker": o.broker,
+                "side": o.side,
+                "qty": str(o.qty),
+                "limit_price": str(o.limit_price),
+                "currency": o.currency,
+                "status": o.status,
+                "source": o.source,
+                "filled_qty": str(o.filled_qty),
+                "avg_price": str(o.avg_price) if o.avg_price is not None else None,
+                "fee": str(o.fee),
+                "filled_at": o.filled_at.isoformat() if o.filled_at else None,
+                "decision_id": o.decision_id,
+                "note": o.note,
+            }
+            for o in s.scalars(stmt)
+        ]
+
+    @app.get("/equity", dependencies=[Auth])
+    def equity(days: Annotated[int, Query(ge=1, le=3650)] = 30) -> list[dict[str, Any]]:
+        return [
+            {
+                "taken_at": e.taken_at.isoformat(),
+                "equity_eur": _d(e.equity_eur),
+                "cash_eur": _d(e.cash_eur),
+                "stock_value_eur": _d(e.stock_value_eur),
+                "crypto_value_eur": _d(e.crypto_value_eur),
+            }
+            for e in engine.equity_since(days)
+        ]
+
+    @app.get("/tax/{year}", dependencies=[Auth])
+    def tax(year: int, s: DB) -> dict[str, Any]:
+        if not 2000 <= year <= 2100:
+            raise HTTPException(422, "Any no vàlid")
+        return build_annual_report(s, year)
+
+    @app.post("/bot/pause", dependencies=[Auth])
+    def pause() -> dict[str, Any]:
+        engine.set_status("paused", "Pausat des de l'app")
+        return engine.status_summary()
+
+    @app.post("/bot/resume", dependencies=[Auth])
+    def resume() -> dict[str, Any]:
+        engine.set_status("running", None)
+        return engine.status_summary()
+
+    @app.post("/bot/kill", dependencies=[Auth])
+    def kill(body: KillRequest) -> dict[str, Any]:
+        if not body.confirm:
+            raise HTTPException(400, "L'aturada d'emergència requereix confirm: true")
+        return engine.kill()
+
+    @app.post("/cycle/{group}", dependencies=[Auth], status_code=202)
+    def cycle(group: Literal["stock", "crypto"]) -> dict[str, str]:
+        def go() -> None:
+            try:
+                engine.run_cycle(group)
+            except Exception:
+                log.exception("Error al cicle manual %s", group)
+
+        app.state.last_cycle = app.state.cycle_executor.submit(go)
+        return {"status": "started", "group": group}
+
+    @app.post("/devices", dependencies=[Auth], status_code=201)
+    def register_device(body: DeviceIn, s: DB) -> dict[str, Any]:
+        existing = s.scalars(select(Device).where(Device.token == body.token)).first()
+        if existing is None:
+            existing = Device(token=body.token, platform=body.platform)
+            s.add(existing)
+            s.commit()
+        return {"id": existing.id, "token": existing.token, "platform": existing.platform}
+
+    @app.get("/risk-limits", dependencies=[Auth])
+    def get_limits(s: DB) -> dict[str, Any]:
+        return engine.limits(s).model_dump()
+
+    @app.put("/risk-limits", dependencies=[Auth])
+    def put_limits(body: RiskLimitsUpdate, s: DB) -> dict[str, Any]:
+        new = RiskLimits(**body.model_dump(exclude={"confirm"}))
+        if new.default_stop_loss_pct > new.max_stop_loss_pct:
+            raise HTTPException(422, "El stop-loss per defecte no pot superar el màxim")
+        loosened = loosened_fields(engine.limits(s), new)
+        if loosened and not body.confirm:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                {"message": "Afluixar límits requereix confirmació (confirm: true)", "loosened": loosened},
+            )
+        engine.set_limits(new)
+        return {"limits": new.model_dump(), "loosened": loosened}
+
+    @app.get("/universe", dependencies=[Auth])
+    def get_universe(s: DB) -> list[dict[str, Any]]:
+        return [
+            {"symbol": a.symbol, "asset_class": a.asset_class, "enabled": a.enabled, "name": a.name}
+            for a in s.scalars(select(UniverseAsset).order_by(UniverseAsset.asset_class, UniverseAsset.symbol))
+        ]
+
+    @app.put("/universe", dependencies=[Auth])
+    def put_universe(body: UniverseUpdate, s: DB) -> list[dict[str, Any]]:
+        for a in body.assets:
+            if a.asset_class == "crypto" and "/" not in a.symbol:
+                raise HTTPException(422, f"Els parells cripto han de tenir el format BASE/QUOTE (p. ex. BTC/EUR): {a.symbol}")
+        symbols = [a.symbol for a in body.assets]
+        if len(set(symbols)) != len(symbols):
+            raise HTTPException(422, "Símbols duplicats")
+        s.execute(delete(UniverseAsset))
+        for a in body.assets:
+            s.add(UniverseAsset(symbol=a.symbol, asset_class=a.asset_class, enabled=a.enabled, name=a.name))
+        s.commit()
+        return get_universe(s)
+
+    return app
