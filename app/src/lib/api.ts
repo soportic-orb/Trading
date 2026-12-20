@@ -1,6 +1,9 @@
 /** Client de l'API de control d'Inversio. */
 
 import type {
+  ChatConversation,
+  ChatConversationSummary,
+  ChatMessage,
   ChangeProposal,
   Reconciliation,
   ReviewDetail,
@@ -120,6 +123,18 @@ export class ApiClient {
     this.request<ChangeProposal>('POST', `/proposals/${id}/approve`, { confirm });
   rejectProposal = (id: number) => this.request<ChangeProposal>('POST', `/proposals/${id}/reject`);
   revokeProposal = (id: number) => this.request<ChangeProposal>('POST', `/proposals/${id}/revoke`);
+
+  // El tutor pot trigar a respondre: temps d'espera més llarg.
+  chat = (message: string, conversationId: number | null) =>
+    this.request<{ conversation_id: number; message: ChatMessage }>(
+      'POST',
+      '/chat',
+      { message, conversation_id: conversationId },
+      120000,
+    );
+  chatConversations = () => this.request<ChatConversationSummary[]>('GET', '/chat/conversations');
+  chatConversation = (id: number) => this.request<ChatConversation>('GET', `/chat/conversations/${id}`);
+  deleteChatConversation = (id: number) => this.request<null>('DELETE', `/chat/conversations/${id}`);
 
   backtests = () => this.request<BacktestSummary[]>('GET', '/backtests');
   backtest = (id: number) => this.request<BacktestDetail>('GET', `/backtests/${id}`);

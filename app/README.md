@@ -10,7 +10,9 @@ servidor **només per Tailscale**: l'API no s'exposa mai a internet.
 - **Diari:** decisions amb el raonament de cada agent i el veredicte del mòdul de risc.
 - **Control:** pausa/represa, cicles manuals, conciliació amb els brokers, aturada d'emergència (doble confirmació + Face ID),
   límits de risc (afluixar demana Face ID) i univers d'actius.
-- **Fiscalitat:** informe anual (FIFO, regla dels dos mesos, models 720/721). No és assessorament fiscal.
+- **Xat:** tutor d'inversió que coneix la cartera i el diari del bot. Només de lectura; historial de
+  converses a **Converses**.
+- **Fiscalitat** (des d'Inici o Cartera): informe anual (FIFO, regla dels dos mesos, models 720/721). No és assessorament fiscal.
 - **Configuració:** URL del servidor i token (desats al Keychain amb `expo-secure-store`).
 - **Backtesting:** estratègia contra comprar i mantenir l'S&P 500, amb resultats separats abans i
   després del tall de coneixement del model.

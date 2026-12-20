@@ -85,6 +85,8 @@ export default function RootLayout() {
             <Stack.Screen name="backtests/index" options={{ title: 'Backtesting' }} />
             <Stack.Screen name="backtests/[id]" options={{ title: 'Resultat' }} />
             <Stack.Screen name="decision/[id]" options={{ title: 'Decisió' }} />
+            <Stack.Screen name="tax" options={{ title: 'Fiscalitat' }} />
+            <Stack.Screen name="chats" options={{ title: 'Converses' }} />
             <Stack.Screen name="reviews/index" options={{ title: 'Autoavaluació' }} />
             <Stack.Screen name="reviews/[id]" options={{ title: 'Setmana' }} />
           </Stack>

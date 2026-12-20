@@ -22,9 +22,9 @@ export default function TabsLayout() {
         <NativeTabs.Trigger.Label>Control</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon sf={{ default: 'slider.horizontal.3', selected: 'slider.horizontal.3' }} />
       </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="tax">
-        <NativeTabs.Trigger.Label>Fiscalitat</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon sf={{ default: 'doc.text', selected: 'doc.text.fill' }} />
+      <NativeTabs.Trigger name="chat">
+        <NativeTabs.Trigger.Label>Xat</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Icon sf={{ default: 'bubble.left.and.bubble.right', selected: 'bubble.left.and.bubble.right.fill' }} />
       </NativeTabs.Trigger>
     </NativeTabs>
   );

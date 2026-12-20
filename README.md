@@ -77,6 +77,9 @@ Totes les rutes (excepte `/health`) requereixen `Authorization: Bearer $API_TOKE
 | GET | `/proposals` | Propostes (`status`, per defecte `pending`) |
 | POST | `/proposals/{id}/approve` | Aplica una proposta (si afluixa límits, cal `confirm: true`) |
 | POST | `/proposals/{id}/reject`, `/proposals/{id}/revoke` | Rebutja una proposta / retira una lliçó aprovada |
+| POST | `/chat` | Pregunta al tutor (`{"message", "conversation_id"?}`) |
+| GET | `/chat/conversations`, `/chat/conversations/{id}` | Converses del xat i els seus missatges |
+| DELETE | `/chat/conversations/{id}` | Esborra una conversa |
 
 ## Backtesting
 
@@ -162,6 +165,20 @@ contra l'S&P 500) i pot proposar fins a 5 canvis: límits de risc, univers d'act
 breus que el decisor tindrà en compte a partir d'aleshores). Les propostes es validen amb codi i **mai
 s'apliquen soles**: les aproves o rebutges a l'app, i afluixar un límit demana Face ID. No es pot
 proposar desactivar la protecció de la regla dels dos mesos.
+
+## Xat (tutor d'inversió)
+
+La pestanya **Xat** de l'app és un tutor amb qui pots parlar per aprendre i resoldre dubtes. Coneix la
+cartera, les últimes decisions i ordres, els límits de risc, l'informe fiscal de l'any i les propostes
+pendents: li pots preguntar, per exemple, per què el bot va fer una operació o què vol dir un rebuig del
+mòdul de risc.
+
+- És **només de lectura**: no té eines ni accés al broker, i no pot fer ordres, canviar límits ni aprovar
+  propostes.
+- El context de la cartera li arriba dins d'etiquetes `<dades>`, com als altres agents.
+- No és assessorament financer ni fiscal.
+- Té un model propi (`CHAT_MODEL`, per defecte `claude-sonnet-5-5` amb esforç `low`) per abaratir-lo:
+  cada missatge és una crida a Claude. Les converses es desen al servidor i es poden esborrar.
 
 ## Desenvolupament
 
