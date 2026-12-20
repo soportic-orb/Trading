@@ -16,11 +16,14 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from inversio.backtest import BacktestConfig, BacktestService, estimated_llm_calls
+from inversio.chat import MAX_MESSAGE_CHARS, ChatService, ChatUnavailable
 from inversio.engine import Engine
 from inversio.models import (
     BacktestRun,
     CashAccount,
     ChangeProposal,
+    ChatConversation,
+    ChatMessage,
     Decision,
     Device,
     Order,
@@ -48,6 +51,11 @@ class RiskLimitsUpdate(RiskLimits):
 
 class ApproveRequest(BaseModel):
     confirm: bool = Field(False, description="Obligatori (Face ID a l'app) si la proposta afluixa límits")
+
+
+class ChatRequest(BaseModel):
+    conversation_id: int | None = None
+    message: str = Field(min_length=1, max_length=MAX_MESSAGE_CHARS)
 
 
 class BacktestRequest(BacktestConfig):
@@ -138,6 +146,10 @@ def _review(r: WeeklyReview, proposals: list[ChangeProposal] | None = None) -> d
     return out
 
 
+def _chat_message(m: ChatMessage) -> dict[str, Any]:
+    return {"id": m.id, "created_at": m.created_at.isoformat(), "role": m.role, "content": m.content}
+
+
 def _d(x: Decimal | None, q: str = "0.01") -> str | None:
     return None if x is None else str(x.quantize(Decimal(q)))
 
@@ -147,6 +159,7 @@ def create_app(
     api_token: str,
     backtests: BacktestService | None = None,
     reviewer: WeeklyReviewer | None = None,
+    chat: ChatService | None = None,
     on_startup: Callable[[], None] | None = None,
     on_shutdown: Callable[[], None] | None = None,
 ) -> FastAPI:
@@ -454,6 +467,47 @@ def create_app(
         p.decided_at = datetime.now(UTC)
         s.commit()
         return _proposal(p)
+
+    @app.post("/chat", dependencies=[Auth])
+    def chat_message(body: ChatRequest) -> dict[str, Any]:
+        if chat is None:
+            raise HTTPException(503, "Xat no disponible")
+        if not body.message.strip():
+            raise HTTPException(422, "Missatge buit")
+        try:
+            conv_id, msg = chat.reply(body.conversation_id, body.message)
+        except LookupError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except ChatUnavailable as exc:
+            raise HTTPException(
+                503, {"message": f"El tutor no pot respondre ara mateix: {exc}", "conversation_id": exc.conversation_id}
+            ) from exc
+        return {"conversation_id": conv_id, "message": _chat_message(msg)}
+
+    @app.get("/chat/conversations", dependencies=[Auth])
+    def chat_conversations(s: DB, limit: Annotated[int, Query(ge=1, le=100)] = 30) -> list[dict[str, Any]]:
+        stmt = select(ChatConversation).order_by(ChatConversation.updated_at.desc()).limit(limit)
+        return [
+            {"id": c.id, "title": c.title, "created_at": c.created_at.isoformat(), "updated_at": c.updated_at.isoformat()}
+            for c in s.scalars(stmt)
+        ]
+
+    @app.get("/chat/conversations/{conversation_id}", dependencies=[Auth])
+    def chat_conversation(conversation_id: int, s: DB) -> dict[str, Any]:
+        c = s.get(ChatConversation, conversation_id)
+        if c is None:
+            raise HTTPException(404, "Conversa no trobada")
+        msgs = s.scalars(select(ChatMessage).where(ChatMessage.conversation_id == c.id).order_by(ChatMessage.id))
+        return {"id": c.id, "title": c.title, "messages": [_chat_message(m) for m in msgs]}
+
+    @app.delete("/chat/conversations/{conversation_id}", dependencies=[Auth], status_code=204)
+    def delete_chat_conversation(conversation_id: int, s: DB) -> None:
+        c = s.get(ChatConversation, conversation_id)
+        if c is None:
+            raise HTTPException(404, "Conversa no trobada")
+        s.execute(delete(ChatMessage).where(ChatMessage.conversation_id == c.id))
+        s.delete(c)
+        s.commit()
 
     def _bt_summary(r: BacktestRun) -> dict[str, Any]:
         cfg = r.config or {}

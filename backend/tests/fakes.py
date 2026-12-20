@@ -48,6 +48,14 @@ class FakeLLM:
         self.review = WeeklyReviewOutput(summary="Setmana tranquil·la", went_well=[], went_wrong=[], proposals=[])
         self.fail = fail
         self.calls: list[dict[str, Any]] = []
+        self.chat_answer = "Un stop-loss és una ordre per limitar pèrdues."
+        self.chat_calls: list[dict[str, Any]] = []
+
+    def chat(self, *, system: str, messages: list[dict[str, str]]) -> str:
+        self.chat_calls.append({"system": system, "messages": messages})
+        if self.fail:
+            raise LLMUnavailable("El model ha declinat respondre.")
+        return self.chat_answer
 
     def parse(self, *, system: str, user: str, output_model: type[BaseModel]) -> Any:
         self.calls.append({"system": system, "user": user, "model": output_model.__name__})

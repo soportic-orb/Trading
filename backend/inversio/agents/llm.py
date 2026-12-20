@@ -24,6 +24,12 @@ class LLM(Protocol):
     def parse(self, *, system: str, user: str, output_model: type[T]) -> T: ...
 
 
+class ChatLLM(Protocol):
+    model: str
+
+    def chat(self, *, system: str, messages: list[dict[str, str]]) -> str: ...
+
+
 class ClaudeLLM:
     def __init__(
         self,
@@ -36,6 +42,35 @@ class ClaudeLLM:
         self.effort = effort
         self.max_tokens = max_tokens
         self.client = client or anthropic.Anthropic()
+
+    def chat(self, *, system: str, messages: list[dict[str, str]]) -> str:
+        """Conversa de text lliure (xat de l'app). `messages`: [{"role": "user"|"assistant", "content": ...}]."""
+        try:
+            response = self.client.beta.messages.create(
+                model=self.model,
+                max_tokens=self.max_tokens,
+                system=system,
+                messages=messages,  # type: ignore[arg-type]
+                thinking={"type": "adaptive"},
+                output_config={"effort": self.effort},  # type: ignore[typeddict-item]
+                betas=[FALLBACK_BETA],
+                fallbacks="default",
+            )
+        except anthropic.APIConnectionError as exc:
+            raise LLMUnavailable(f"Sense connexió amb l'API de Claude: {exc}") from exc
+        except anthropic.RateLimitError as exc:
+            raise LLMUnavailable(f"Límit de peticions de l'API de Claude: {exc}") from exc
+        except anthropic.APIStatusError as exc:
+            raise LLMUnavailable(f"Error de l'API de Claude ({exc.status_code}): {exc.message}") from exc
+
+        if response.stop_reason == "refusal":
+            raise LLMUnavailable("El model ha declinat respondre.")
+        text = "".join(getattr(b, "text", "") for b in response.content if getattr(b, "type", None) == "text").strip()
+        if not text:
+            raise LLMUnavailable("El model no ha retornat cap resposta.")
+        if response.stop_reason == "max_tokens":
+            text += "\n\n[Resposta tallada per llargària.]"
+        return text
 
     def parse(self, *, system: str, user: str, output_model: type[T]) -> T:
         try:

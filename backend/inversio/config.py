@@ -29,6 +29,10 @@ class Settings(BaseSettings):
     anthropic_model: str = "claude-opus-5-5"
     anthropic_effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
     anthropic_max_tokens: int = 16000
+    # Xat de l'app (tutor, només de lectura): model més barat per defecte.
+    chat_model: str = "claude-sonnet-5-5"
+    chat_effort: Literal["low", "medium", "high", "xhigh", "max"] = "low"
+    chat_max_tokens: int = 8000
     # Tall de coneixement del model (per separar el backtesting dins i fora de mostra).
     # Actualitza-ho si canvies de model.
     model_knowledge_cutoff: date = date(2026, 6, 1)

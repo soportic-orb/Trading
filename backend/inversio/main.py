@@ -12,6 +12,7 @@ from inversio.brokers.base import Broker
 from inversio.brokers.ibkr import IBKRBroker
 from inversio.brokers.kraken import KrakenBroker
 from inversio.brokers.simulated import SimulatedBroker
+from inversio.chat import ChatService
 from inversio.config import Settings, get_settings
 from inversio.data.market import LiveMarketData
 from inversio.db import init_db, make_engine, make_session_factory
@@ -86,6 +87,7 @@ def build(settings: Settings) -> FastAPI:
         settings.api_token,
         backtests=BacktestService(sf, market, pipeline, settings.anthropic_model, settings.model_knowledge_cutoff),
         reviewer=reviewer,
+        chat=ChatService(engine, ClaudeLLM(settings.chat_model, settings.chat_effort, settings.chat_max_tokens)),
         on_startup=scheduler.start if scheduler else None,
         on_shutdown=(lambda: scheduler.shutdown(wait=False)) if scheduler else None,
     )
