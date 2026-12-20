@@ -270,3 +270,23 @@ export interface BacktestDetail extends BacktestSummary {
     notes: string[];
   };
 }
+
+export interface ChatMessage {
+  id: number;
+  created_at: string;
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface ChatConversationSummary {
+  id: number;
+  title: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ChatConversation {
+  id: number;
+  title: string;
+  messages: ChatMessage[];
+}

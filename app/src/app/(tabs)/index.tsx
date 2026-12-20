@@ -125,6 +125,9 @@ export default function HomeScreen() {
         ))}
       </Card>
 
+      <Link href="/tax" asChild>
+        <Button title="Fiscalitat" kind="secondary" onPress={() => {}} />
+      </Link>
       <Link href="/reviews" asChild>
         <Button title="Autoavaluació setmanal" kind="secondary" onPress={() => {}} />
       </Link>

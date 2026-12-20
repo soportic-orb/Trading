@@ -1,6 +1,7 @@
+import { Link } from 'expo-router';
 import { View } from 'react-native';
 
-import { Badge, Card, ErrorBox, H2, Muted, NotConfigured, Row, Screen } from '@/components/ui';
+import { Badge, Button, Card, ErrorBox, H2, Muted, NotConfigured, Row, Screen } from '@/components/ui';
 import { useTheme } from '@/hooks/use-theme';
 import { day, eur, num, pct, signedEur } from '@/lib/format';
 import { useSettings } from '@/lib/settings';
@@ -64,6 +65,9 @@ export default function PortfolioScreen() {
           </Card>
         );
       })}
+      <Link href="/tax" asChild>
+        <Button title="Informe fiscal" kind="secondary" onPress={() => {}} />
+      </Link>
     </Screen>
   );
 }

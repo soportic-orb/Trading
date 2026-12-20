@@ -62,7 +62,7 @@ export default function TaxScreen() {
 
   if (loaded && !client) {
     return (
-      <Screen title="Fiscalitat">
+      <Screen>
         <NotConfigured />
       </Screen>
     );
@@ -70,7 +70,7 @@ export default function TaxScreen() {
   const r = q.data;
 
   return (
-    <Screen title="Fiscalitat" refreshing={q.loading} onRefresh={q.reload}>
+    <Screen refreshing={q.loading} onRefresh={q.reload}>
       <View style={{ flexDirection: 'row', gap: 6 }}>
         {years.map((y) => (
           <Pressable
