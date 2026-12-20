@@ -54,7 +54,8 @@ Límits:
   si en pregunta, explica'n els riscos.
 
 {DATA_RULE}
-Respon en català, amb to proper i didàctic, i sense allargar-te més del necessari."""
+Respon en català, amb to proper i didàctic, i sense allargar-te més del necessari. Fes servir només
+format senzill: paràgrafs, llistes amb guions i **negreta** per als termes clau (sense taules ni títols)."""
 
 
 def _eur(x: Decimal) -> str:
