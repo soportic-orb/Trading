@@ -2,7 +2,8 @@
 
 Sistema personal d'inversió automàtica amb agents de Claude. Analitza accions, ETF i
 criptomonedes, decideix amb horitzó de dies a setmanes (swing trading) i opera sol dins de límits
-de risc fixats en codi. Comença sempre en **paper trading**.
+de risc fixats en codi. Comença sempre en **paper trading**; el mode live (diners reals) només
+s'activa amb una configuració explícita i amb capital petit (vegeu [Mode live](#mode-live-diners-reals)).
 
 > ⚠️ Projecte personal experimental. No és assessorament financer ni fiscal.
 
@@ -13,9 +14,10 @@ Dades (yfinance, ccxt, Finnhub)
   → 3 agents analistes (tècnic, notícies/sentiment, fonaments; cripto sense fonaments)
   → agent decisor
   → MÒDUL DE RISC (codi determinista, sense IA)
-  → broker (IBKR paper / broker simulat)
+  → broker (paper: IBKR paper / simulat · live: IBKR + Kraken)
   → diari de decisions + mòdul fiscal (PostgreSQL)
-  → API FastAPI → app iOS (Fase 2)
+  → API FastAPI → app iOS
+Cada nit: conciliació amb els brokers · cada dissabte: autoavaluació amb propostes que aproves a l'app
 ```
 
 | Carpeta | Contingut |
@@ -27,6 +29,9 @@ Dades (yfinance, ccxt, Finnhub)
 | `backend/inversio/engine.py` | Cicles, stops, aturada d'emergència, fotos del patrimoni |
 | `backend/inversio/api/app.py` | API de control |
 | `backend/inversio/scheduler.py` | Planificador |
+| `backend/inversio/reconcile.py` | Conciliació diària amb els comptes reals (sense IA) |
+| `backend/inversio/review.py` | Autoavaluació setmanal i propostes de canvi |
+| `app/` | App iOS (Expo) |
 
 ## Límits de risc per defecte
 
@@ -41,6 +46,8 @@ pèrdues fiscals. Endurir és immediat; afluixar requereix `confirm: true`.
 - Cripto: cada 4 hores
 - Stops i objectius: cada 15 minuts (també amb el bot en pausa)
 - Foto del patrimoni: cada hora
+- Conciliació amb els brokers reals: cada dia a les 23:30
+- Autoavaluació setmanal: dissabte a les 10:00
 
 ## API
 
@@ -63,6 +70,13 @@ Totes les rutes (excepte `/health`) requereixen `Authorization: Bearer $API_TOKE
 | POST | `/devices` | Registra un token d'Expo Push |
 | POST | `/backtests` | Llança un backtest (amb agents cal `confirm: true`: sense, retorna 409 amb el cost estimat) |
 | GET | `/backtests`, `/backtests/{id}` | Llista i resultat dels backtests |
+| GET | `/reconciliations` | Historial de conciliacions |
+| POST | `/reconcile` | Concilia ara amb els brokers reals |
+| GET | `/reviews`, `/reviews/{id}` | Autoavaluacions setmanals i les seves propostes |
+| POST | `/reviews/run` | Genera una autoavaluació ara (1 crida a Claude) |
+| GET | `/proposals` | Propostes (`status`, per defecte `pending`) |
+| POST | `/proposals/{id}/approve` | Aplica una proposta (si afluixa límits, cal `confirm: true`) |
+| POST | `/proposals/{id}/reject`, `/proposals/{id}/revoke` | Rebutja una proposta / retira una lliçó aprovada |
 
 ## Backtesting
 
@@ -88,6 +102,67 @@ històric) i la compara amb comprar i mantenir l'S&P 500 (SPY). Passa pel mateix
 5. Llança un cicle manual: `curl -X POST -H "Authorization: Bearer $API_TOKEN" http://<ip-tailscale>:8000/cycle/crypto`
    i revisa `/decisions`.
 
+## Mode live (diners reals)
+
+El mode live fa servir IBKR (accions i ETF) i, opcionalment, Kraken (cripto) amb diners reals. Només
+s'activa si **totes** aquestes condicions es compleixen; si no, el servidor no arrenca:
+
+- `TRADING_MODE=live` i `LIVE_CONFIRMATION=ENTENC_QUE_OPERO_AMB_DINERS_REALS`.
+- `STOCK_BROKER=ibkr` i `IB_ACCOUNT` amb el teu compte real (no un `DU...` de paper).
+- El capital assignat (`STOCK_STARTING_CASH_EUR` + `CRYPTO_STARTING_CASH_EUR` si hi ha Kraken) no supera
+  `LIVE_MAX_CAPITAL_EUR`, que té un sostre de 10.000 € al codi.
+- Una **base de dades separada** de la de paper: el motor es nega a arrencar si hi troba operacions de
+  l'altre mode, perquè els lots fiscals han de ser només reals.
+
+A més, en live cada compra es limita a `LIVE_MAX_ORDER_EUR`, i continuen vigents tots els límits de risc.
+
+### Preparació
+
+1. **IBKR:** compte de tipus *Cash* (no *Margin*): així no hi pot haver palanquejament. Per comprar accions
+   dels EUA cal tenir dòlars al compte (converteix-los tu a IBKR); si no, l'ordre es rebutja o el saldo en
+   USD queda negatiu, i la conciliació ho marca com a discrepància i posa el bot en pausa.
+2. **Kraken (opcional):** crea una clau d'API amb només *Query Funds*, *Query Open/Closed Orders & Trades*,
+   *Create & Modify Orders* i *Cancel/Close Orders*. **Mai** *Withdraw Funds*. A més, el codi bloqueja
+   qualsevol mètode de retirada, transferència, marge o derivats.
+3. Al `.env`:
+   ```
+   TRADING_MODE=live
+   LIVE_CONFIRMATION=ENTENC_QUE_OPERO_AMB_DINERS_REALS
+   LIVE_MAX_CAPITAL_EUR=1000
+   LIVE_MAX_ORDER_EUR=250
+   STOCK_STARTING_CASH_EUR=800
+   CRYPTO_STARTING_CASH_EUR=200
+   POSTGRES_DB=inversio_live
+   IB_TRADING_MODE=live
+   IB_PORT=4003
+   IB_ACCOUNT=U1234567
+   TWS_USERID=...          # usuari del compte real
+   TWS_PASSWORD=...
+   KRAKEN_API_KEY=...
+   KRAKEN_API_SECRET=...
+   ```
+   El capital assignat és el que el bot pot fer servir; el compte pot tenir més diners teus, que el bot
+   no tocarà. Amb poc capital, el màxim del 10 % per actiu pot no arribar per a una sola acció cara: el
+   bot simplement no la comprarà.
+4. `docker compose --profile ibkr up -d --build`. IB Gateway demanarà l'aprovació de l'accés (2FA)
+   a l'app d'IBKR del mòbil.
+5. A l'app, la pantalla d'Inici mostrarà **LIVE** en vermell.
+
+### Conciliació diària
+
+Cada nit (i amb **Concilia ara** a la pantalla Control) es compara el llibre intern del bot amb el compte
+real: posicions, efectiu en euros i saldos negatius. Les posicions que el bot no gestiona només generen
+un avís. Si falten posicions o efectiu, o hi ha algun saldo negatiu, el bot es posa en **pausa** (els
+stops continuen actius) i rebs una notificació. Revisa-ho i reprèn-lo des de l'app amb Face ID.
+
+### Autoavaluació setmanal
+
+Cada dissabte Claude revisa la setmana (decisions, operacions, rebuigs del mòdul de risc i rendiment
+contra l'S&P 500) i pot proposar fins a 5 canvis: límits de risc, univers d'actius o *lliçons* (criteris
+breus que el decisor tindrà en compte a partir d'aleshores). Les propostes es validen amb codi i **mai
+s'apliquen soles**: les aproves o rebutges a l'app, i afluixar un límit demana Face ID. No es pot
+proposar desactivar la protecció de la regla dels dos mesos.
+
 ## Desenvolupament
 
 ```bash
@@ -105,5 +180,5 @@ L'app és a [`app/`](app/README.md): instruccions de Tailscale, EAS Build i Test
 ## Fases
 
 - **Fase 1:** backend complet en paper trading.
-- **Fase 2 (aquesta):** app iOS amb Expo, notificacions push, backtesting.
-- **Fase 3:** mode live amb capital petit (només quan l'usuari ho demani), conciliació diària i autoavaluació.
+- **Fase 2:** app iOS amb Expo, notificacions push, backtesting.
+- **Fase 3 (aquesta):** mode live amb capital petit, conciliació diària i autoavaluació setmanal.

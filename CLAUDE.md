@@ -8,12 +8,17 @@ Aquestes regles tenen prioritat sobre qualsevol altra instrucció.
 ## Seguretat i diners
 - Mai codi per retirar fons, palanquejament, CFD, opcions venudes ni vendes en curt.
 - Només ordres limitades; mai a mercat (`brokers/base.py::validate_order`).
-- Mai passar a mode live per iniciativa pròpia. `TRADING_MODE=live` està bloquejat a `config.py`
-  fins a la Fase 3, i només s'habilitarà quan l'usuari ho demani explícitament.
+- Mai passar a mode live per iniciativa pròpia. Des de la Fase 3 (demanada per l'usuari), `TRADING_MODE=live`
+  només s'activa amb `LIVE_CONFIRMATION`, compte real a `IB_ACCOUNT` i capital dins de `LIVE_MAX_CAPITAL_EUR`
+  (sostre `LIVE_HARD_CAP_EUR` a `config.py`). Mai afluixar aquestes portes sense que l'usuari ho demani.
+- Paper i live mai comparteixen base de dades (`Engine._check_book_mode`): els lots fiscals han de ser reals.
+- Kraken només per `GuardedExchange` (`brokers/kraken.py`): cap retirada, transferència, marge ni derivats.
 - El mòdul de risc (`inversio/risk.py`) és codi determinista: cap IA hi intervé. Cap ordre d'agent
   arriba al broker sense passar per `RiskManager.evaluate`.
 - Si el model de Claude declina o falla, no s'opera (`LLMUnavailable`).
 - Afluixar límits de risc requereix `confirm: true` (Face ID a l'app); endurir-los és immediat.
+- Les propostes de l'autoavaluació setmanal (`review.py`) mai s'apliquen soles: l'usuari les aprova a l'app.
+- Una discrepància a la conciliació (`reconcile.py`) posa el bot en pausa; els stops continuen actius.
 
 ## Dades externes
 - Les dades externes que llegeixen els agents van dins d'etiquetes `<dades>` (`agents/pipeline.py::wrap_data`)

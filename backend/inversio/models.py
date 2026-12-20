@@ -229,3 +229,50 @@ class BacktestRun(Base):
     config: Mapped[dict[str, Any]] = mapped_column(JSON)
     result: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class Reconciliation(Base):
+    """Conciliació de la cartera interna amb el compte real d'un broker."""
+
+    __tablename__ = "reconciliations"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
+    broker: Mapped[str] = mapped_column(String(16))
+    # ok | warning (diferències no perilloses) | mismatch (bloqueja compres) | error (sense dades)
+    status: Mapped[str] = mapped_column(String(12))
+    issues: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    snapshot: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+
+
+class WeeklyReview(Base):
+    """Autoavaluació setmanal de l'agent."""
+
+    __tablename__ = "reviews"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
+    period_start: Mapped[datetime] = mapped_column(UTCDateTime)
+    period_end: Mapped[datetime] = mapped_column(UTCDateTime)
+    model: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    details: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # punts forts, febleses, lliçons
+    stats: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # dades objectives del període
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class ChangeProposal(Base):
+    """Proposta de canvi d'una autoavaluació. Mai s'aplica sense l'aprovació de l'usuari."""
+
+    __tablename__ = "change_proposals"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    review_id: Mapped[int] = mapped_column(Integer, index=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    kind: Mapped[str] = mapped_column(String(12))  # risk_limit | universe | lesson
+    payload: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    rationale: Mapped[str] = mapped_column(Text, default="")
+    # pending | approved | rejected | invalid | revoked (lliçó retirada)
+    status: Mapped[str] = mapped_column(String(12), default="pending", index=True)
+    status_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)

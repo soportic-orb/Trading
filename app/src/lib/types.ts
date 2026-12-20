@@ -19,6 +19,67 @@ export interface Status {
   max_trades_per_day: number;
   pending_orders: number;
   updated_at: string | null;
+  pending_proposals: number;
+  reconciliation: Record<string, { status: ReconciliationStatus; created_at: string }>;
+}
+
+export type ReconciliationStatus = 'ok' | 'warning' | 'mismatch' | 'error';
+
+export interface ReconciliationIssue {
+  severity: 'warning' | 'mismatch' | 'error';
+  kind: string;
+  message: string;
+  symbol: string | null;
+}
+
+export interface Reconciliation {
+  id: number;
+  created_at: string;
+  broker: string;
+  status: ReconciliationStatus;
+  issues: ReconciliationIssue[];
+  snapshot: Record<string, unknown>;
+}
+
+export type ProposalStatus = 'pending' | 'approved' | 'rejected' | 'invalid' | 'revoked';
+
+export interface ChangeProposal {
+  id: number;
+  review_id: number;
+  created_at: string;
+  kind: 'risk_limit' | 'universe' | 'lesson';
+  payload: {
+    field?: string;
+    old_value?: number | boolean;
+    new_value?: number;
+    loosens?: boolean;
+    symbol?: string;
+    asset_class?: AssetClass;
+    enabled?: boolean;
+    text?: string;
+  };
+  rationale: string;
+  status: ProposalStatus;
+  status_note: string | null;
+  decided_at: string | null;
+}
+
+export interface ReviewSummary {
+  id: number;
+  created_at: string;
+  period_start: string;
+  period_end: string;
+  model: string | null;
+  summary: string | null;
+  error: string | null;
+  proposals: number;
+  pending_proposals: number;
+}
+
+export interface ReviewDetail extends Omit<ReviewSummary, 'proposals' | 'pending_proposals'> {
+  details: { went_well?: string[]; went_wrong?: string[] };
+  stats: Record<string, unknown>;
+  proposals: ChangeProposal[];
 }
 
 export interface PositionRow {

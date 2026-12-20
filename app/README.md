@@ -8,12 +8,17 @@ servidor **només per Tailscale**: l'API no s'exposa mai a internet.
 - **Inici:** estat del bot, patrimoni, P&L del dia, drawdown, gràfic d'evolució i darreres ordres.
 - **Cartera:** posicions amb P&L, stop-loss i objectiu; efectiu per broker.
 - **Diari:** decisions amb el raonament de cada agent i el veredicte del mòdul de risc.
-- **Control:** pausa/represa, cicles manuals, aturada d'emergència (doble confirmació + Face ID),
+- **Control:** pausa/represa, cicles manuals, conciliació amb els brokers, aturada d'emergència (doble confirmació + Face ID),
   límits de risc (afluixar demana Face ID) i univers d'actius.
 - **Fiscalitat:** informe anual (FIFO, regla dels dos mesos, models 720/721). No és assessorament fiscal.
 - **Configuració:** URL del servidor i token (desats al Keychain amb `expo-secure-store`).
 - **Backtesting:** estratègia contra comprar i mantenir l'S&P 500, amb resultats separats abans i
   després del tall de coneixement del model.
+- **Autoavaluació setmanal:** resum de la setmana i propostes de canvi per aprovar o rebutjar
+  (afluixar un límit demana Face ID). Les lliçons aprovades es poden retirar.
+- **Conciliació** (a Control): estat de l'última conciliació amb IBKR i Kraken i botó per conciliar ara.
+
+En mode live, Inici mostra **LIVE** en vermell.
 
 Face ID (`expo-local-authentication`) es demana en obrir l'app i en tornar-hi després d'un minut en
 segon pla, per reprendre el bot, per l'aturada d'emergència i per afluixar límits.

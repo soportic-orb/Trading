@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
-from typing import Literal, Protocol
+from typing import Literal, Protocol, runtime_checkable
 
 Side = Literal["buy", "sell"]
 OrderStatus = Literal["pending", "filled", "cancelled", "rejected"]
@@ -25,6 +25,14 @@ class BrokerOrder:
     message: str | None = None
 
 
+@dataclass
+class BrokerAccount:
+    """Fotografia del compte real al broker, per a la conciliació."""
+
+    cash: dict[str, Decimal]  # moneda -> saldo (negatiu = préstec/marge)
+    positions: dict[str, Decimal]  # símbol del bot (AAPL, BTC/EUR) o actiu base (BTC) -> quantitat
+
+
 class Broker(Protocol):
     name: str
 
@@ -37,6 +45,15 @@ class Broker(Protocol):
     def cancel(self, broker_order_id: str) -> None: ...
 
     def lot_step(self, symbol: str, asset_class: str) -> Decimal: ...
+
+
+@runtime_checkable
+class ReconcilableBroker(Protocol):
+    """Broker real que pot retornar l'estat del compte (IBKR i Kraken)."""
+
+    name: str
+
+    def account_snapshot(self) -> BrokerAccount: ...
 
 
 class OrderValidationError(ValueError):

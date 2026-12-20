@@ -59,8 +59,12 @@ function PushRegistration() {
 
   useEffect(() => {
     const sub = Notifications.addNotificationResponseReceivedListener((response) => {
-      const type = response.notification.request.content.data?.type;
+      const data = response.notification.request.content.data ?? {};
+      const type = data.type;
       if (type === 'order') router.push('/portfolio');
+      else if (type === 'review' && data.review_id != null) {
+        router.push({ pathname: '/reviews/[id]', params: { id: String(data.review_id) } });
+      } else if (type === 'reconcile' || type === 'halt' || type === 'kill') router.push('/control');
       else router.push('/');
     });
     return () => sub.remove();
@@ -81,6 +85,8 @@ export default function RootLayout() {
             <Stack.Screen name="backtests/index" options={{ title: 'Backtesting' }} />
             <Stack.Screen name="backtests/[id]" options={{ title: 'Resultat' }} />
             <Stack.Screen name="decision/[id]" options={{ title: 'Decisió' }} />
+            <Stack.Screen name="reviews/index" options={{ title: 'Autoavaluació' }} />
+            <Stack.Screen name="reviews/[id]" options={{ title: 'Setmana' }} />
           </Stack>
         </LockGate>
       </SettingsProvider>

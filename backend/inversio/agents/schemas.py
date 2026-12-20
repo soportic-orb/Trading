@@ -24,3 +24,23 @@ class TradeDecision(BaseModel):
     target_pct: float = Field(description="Objectiu de benefici per sobre del preu d'entrada, en %")
     horizon_days: int = Field(description="Horitzó previst en dies (swing trading: de 2 a 40)")
     rationale: str = Field(description="Justificació de la decisió que integra els informes dels analistes")
+
+
+class ProposedChange(BaseModel):
+    """Canvi proposat per l'autoavaluació. Es valida de manera determinista i l'usuari l'aprova."""
+
+    kind: Literal["risk_limit", "universe", "lesson"]
+    field: str | None = Field(description="Només risk_limit: nom exacte del límit a canviar")
+    new_value: float | None = Field(description="Només risk_limit: nou valor del límit")
+    symbol: str | None = Field(description="Només universe: símbol (p. ex. MSFT o SOL/EUR)")
+    asset_class: Literal["stock", "etf", "crypto"] | None = Field(description="Només universe")
+    enabled: bool | None = Field(description="Només universe: true per afegir/activar, false per desactivar")
+    text: str | None = Field(description="Només lesson: criteri breu i general per al decisor (màx. 300 caràcters)")
+    rationale: str = Field(description="Per què es proposa, amb l'evidència de les dades")
+
+
+class WeeklyReviewOutput(BaseModel):
+    summary: str = Field(description="Resum honest de la setmana, 3-6 frases")
+    went_well: list[str]
+    went_wrong: list[str]
+    proposals: list[ProposedChange] = Field(description="Com a màxim 5 propostes; cap si no hi ha prou evidència")

@@ -1,4 +1,4 @@
-# Inversio: API + PostgreSQL + IB Gateway (compte paper).
+# Inversio: API + PostgreSQL + IB Gateway (paper per defecte; live només amb la configuració de la Fase 3).
 # L'API només s'exposa a 127.0.0.1 (o a la IP de Tailscale amb API_BIND): mai a internet.
 services:
   db:
@@ -22,10 +22,11 @@ services:
     environment:
       TWS_USERID: ${TWS_USERID:-}
       TWS_PASSWORD: ${TWS_PASSWORD:-}
-      TRADING_MODE: paper
+      # paper o live. En live, IB_PORT=4003 a .env i el compte real a TWS_USERID/IB_ACCOUNT.
+      TRADING_MODE: ${IB_TRADING_MODE:-paper}
       READ_ONLY_API: "no"
       TZ: Europe/Madrid
-    # Sense ports publicats: només l'API hi accedeix per la xarxa interna (port 4004 = paper).
+    # Sense ports publicats: només l'API hi accedeix per la xarxa interna (4004 = paper, 4003 = live).
 
   api:
     build: ./backend
